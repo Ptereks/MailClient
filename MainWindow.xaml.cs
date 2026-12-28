@@ -70,9 +70,15 @@ public partial class MainWindow : FluentWindow
     private int _singleSyncCount;
     private bool _composeVisible;
     private bool _suppressAccountSelection;
+    private bool _suppressFolderSelection;
+    private bool _suppressMessageSelection;
     private bool _adjustingMessageColumns;
     private int _syncRunSuccess;
     private int _syncRunTotal;
+    private int _messageLoadGeneration;
+    private readonly HashSet<int> _collapsedAccountGroups = new();
+    private bool _ungroupedCollapsed;
+    private AccountSortMode _accountSort = AccountSortMode.Source;
 
     public MainWindow()
     {
@@ -117,6 +123,7 @@ public partial class MainWindow : FluentWindow
         };
 
         WindowGlassChrome.Apply(this);
+        _accountSort = ReadAccountSort(_db.GetOrCreateSettings().AccountSort);
         ReloadAccounts();
         Title = AppInfo.ProductName + " " + AppInfo.VersionLabel;
         VersionTextBlock.Text = AppInfo.VersionLabel;
@@ -228,14 +235,19 @@ public partial class MainWindow : FluentWindow
 
         // One database pass feeds both the list and the status-bar totals. The totals always
         // count the whole database, so a filter never makes it look as if accounts vanished.
-        var allAccounts = _db.Accounts.Query()
-            .OrderBy(x => x.Email)
-            .ToList();
+        var allAccounts = _db.Accounts.FindAll().ToList();
         UpdateAccountCounters(allAccounts);
 
         var groups = _db.AccountGroups.FindAll()
             .OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
+        _collapsedAccountGroups.Clear();
+        _ungroupedCollapsed = false;
+        foreach (var group in groups)
+        {
+            if (!group.IsExpanded)
+                _collapsedAccountGroups.Add(group.Id);
+        }
         var list = query.Length > 0
             ? allAccounts.Where(x => x.Email.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList()
             : allAccounts;
@@ -279,11 +291,10 @@ public partial class MainWindow : FluentWindow
             }
         }
 
-        list = list
-            .OrderBy(x => x.GroupKey.Id.HasValue ? 0 : 1)
-            .ThenBy(x => x.GroupKey.Name, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(x => x.Email, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        list = AccountOrdering.ForList(
+            list,
+            _accountSort,
+            groups.ToDictionary(x => x.Id, x => x.Name));
 
         var restored = selectedId.HasValue
             ? list.FirstOrDefault(x => x.Id == selectedId.Value)
@@ -321,6 +332,52 @@ public partial class MainWindow : FluentWindow
         ReloadMessages();
         ClearPreview();
         UpdateComposePanel();
+    }
+
+    private static AccountSortMode ReadAccountSort(int value) =>
+        value switch
+        {
+            (int)AccountSortMode.EmailAscending => AccountSortMode.EmailAscending,
+            (int)AccountSortMode.EmailDescending => AccountSortMode.EmailDescending,
+            _ => AccountSortMode.Source
+        };
+
+    private void SortAccounts_Click(object sender, RoutedEventArgs e)
+    {
+        if (SortAccountsButton.ContextMenu is not ContextMenu menu)
+            return;
+
+        menu.PlacementTarget = SortAccountsButton;
+        menu.Placement = PlacementMode.Bottom;
+        menu.IsOpen = true;
+    }
+
+    private void SortAccountsMenu_Opened(object sender, RoutedEventArgs e)
+    {
+        SortStartingMenuItem.Header = MarkSort(_accountSort == AccountSortMode.Source, "Default");
+        SortAscendingMenuItem.Header = MarkSort(_accountSort == AccountSortMode.EmailAscending, "A-Z");
+        SortDescendingMenuItem.Header = MarkSort(_accountSort == AccountSortMode.EmailDescending, "Z-A");
+    }
+
+    private static string MarkSort(bool selected, string label) =>
+        selected ? "\u2713  " + label : "    " + label;
+
+    private void SortStarting_Click(object sender, RoutedEventArgs e) =>
+        ApplyAccountSort(AccountSortMode.Source);
+
+    private void SortAscending_Click(object sender, RoutedEventArgs e) =>
+        ApplyAccountSort(AccountSortMode.EmailAscending);
+
+    private void SortDescending_Click(object sender, RoutedEventArgs e) =>
+        ApplyAccountSort(AccountSortMode.EmailDescending);
+
+    private void ApplyAccountSort(AccountSortMode mode)
+    {
+        _accountSort = mode;
+        var settings = _db.GetOrCreateSettings();
+        settings.AccountSort = (int)mode;
+        _db.SaveSettings(settings);
+        ReloadAccounts();
     }
 
     private static string FormatDuration(TimeSpan elapsed) =>
@@ -407,48 +464,72 @@ public partial class MainWindow : FluentWindow
 
     private void ReloadFolders()
     {
-        if (_selectedAccount == null)
+        // Replacing ItemsSource raises SelectionChanged with nothing selected. That must not
+        // be treated as the operator leaving the folder: it was closing the open message.
+        _suppressFolderSelection = true;
+        try
         {
-            _selectedFolder = null;
-            FoldersListBox.ItemsSource = null;
-            return;
-        }
-
-        var selectedId = _selectedFolder?.Id;
-
-        var list = _db.Folders
-            .Find(x => x.AccountId == _selectedAccount.Id)
-            .Where(x => !string.IsNullOrWhiteSpace(x.DisplayName))
-            .OrderBy(x => x.FullName)
-            .ToList();
-        FoldersListBox.ItemsSource = list;
-
-        if (selectedId.HasValue)
-        {
-            var restored = list.FirstOrDefault(x => x.Id == selectedId.Value);
-            if (restored != null)
+            if (_selectedAccount == null)
             {
-                FoldersListBox.SelectedItem = restored;
-                _selectedFolder = restored;
+                _selectedFolder = null;
+                FoldersListBox.ItemsSource = null;
                 return;
             }
-        }
 
-        _selectedFolder = null;
-        FoldersListBox.SelectedIndex = -1;
+            var selectedId = _selectedFolder?.Id;
+
+            var list = _db.Folders
+                .Find(x => x.AccountId == _selectedAccount.Id)
+                .Where(x => !string.IsNullOrWhiteSpace(x.DisplayName))
+                .OrderBy(x => x.FullName)
+                .ToList();
+            FoldersListBox.ItemsSource = list;
+
+            if (selectedId.HasValue)
+            {
+                var restored = list.FirstOrDefault(x => x.Id == selectedId.Value);
+                if (restored != null)
+                {
+                    FoldersListBox.SelectedItem = restored;
+                    _selectedFolder = restored;
+                    return;
+                }
+            }
+
+            _selectedFolder = null;
+            FoldersListBox.SelectedIndex = -1;
+        }
+        finally
+        {
+            _suppressFolderSelection = false;
+        }
     }
 
     private void ReloadMessages()
     {
         _searchDebounce.Stop();
+        var generation = ++_messageLoadGeneration;
 
         var search = SearchTextBox.Text;
         if (search.Trim().Length > 0)
         {
-            var found = MessageSearchService.SearchAll(_db, search, MessageListLimit);
-            MessagesListView.ItemsSource = SortMessages(found);
-            Dispatcher.BeginInvoke(new Action(() => FitMessageColumns()));
-            MessagesScopeTextBlock.Text = found.Count + " in downloaded";
+            // A search reads every stored message. On a large mailbox that takes the better
+            // part of a second, so it must not run on the UI thread.
+            var query = search;
+            Task.Run(() => MessageSearchService.SearchAll(_db, query, MessageListLimit))
+                .ContinueWith(task =>
+                {
+                    if (generation != _messageLoadGeneration)
+                        return;
+
+                    if (task.IsFaulted)
+                    {
+                        AppLog.Error("search", "Message search failed.", task.Exception?.GetBaseException());
+                        return;
+                    }
+
+                    ShowMessages(task.Result, task.Result.Count + " in downloaded");
+                }, TaskScheduler.FromCurrentSynchronizationContext());
             return;
         }
 
@@ -467,11 +548,52 @@ public partial class MainWindow : FluentWindow
             "",
             MessageListLimit);
 
-        MessagesListView.ItemsSource = SortMessages(messages);
-        Dispatcher.BeginInvoke(new Action(() => FitMessageColumns()));
-
         var scope = _selectedFolder == null ? "all folders" : _selectedFolder.DisplayName;
-        MessagesScopeTextBlock.Text = messages.Count + " in " + scope;
+        ShowMessages(messages, messages.Count + " in " + scope);
+    }
+
+    private void ShowMessages(List<MessageEntity> messages, string scope) =>
+        SetMessageList(SortMessages(messages), scope);
+
+    /// <summary>
+    /// Swaps the message list without dropping the open message. A new ItemsSource clears
+    /// the selection, and that used to close the preview on every sync refresh.
+    /// </summary>
+    private void SetMessageList(List<MessageEntity> messages, string? scope)
+    {
+        var selectedId = (MessagesListView.SelectedItem as MessageEntity)?.Id ?? _previewMessage?.Id;
+
+        _suppressMessageSelection = true;
+        try
+        {
+            MessagesListView.ItemsSource = messages;
+
+            MessageEntity? restored = null;
+            if (selectedId.HasValue)
+            {
+                foreach (var message in messages)
+                {
+                    if (message.Id != selectedId.Value)
+                        continue;
+
+                    restored = message;
+                    break;
+                }
+            }
+
+            MessagesListView.SelectedItem = restored;
+            if (selectedId.HasValue && restored == null)
+                ClearPreview();
+        }
+        finally
+        {
+            _suppressMessageSelection = false;
+        }
+
+        if (scope != null)
+            MessagesScopeTextBlock.Text = scope;
+
+        Dispatcher.BeginInvoke(new Action(() => FitMessageColumns()));
     }
 
     private List<MessageEntity> SortMessages(List<MessageEntity> messages)
@@ -513,7 +635,7 @@ public partial class MainWindow : FluentWindow
         _messageSortColumn = column;
 
         if (MessagesListView.ItemsSource is List<MessageEntity> current)
-            MessagesListView.ItemsSource = SortMessages(current);
+            SetMessageList(SortMessages(current), null);
     }
 
     private void MessagesListView_SizeChanged(object sender, SizeChangedEventArgs e) =>
@@ -833,102 +955,62 @@ public partial class MainWindow : FluentWindow
         if (sender is not ToggleButton toggle)
             return;
 
-        var content = FindGroupContent(toggle);
-        if (content == null)
-            return;
+        // A virtualizing list discards a group header that scrolls away and builds a new one
+        // on the way back. The new header has to pick up the collapsed state.
+        toggle.DataContextChanged -= AccountGroupToggle_DataContextChanged;
+        toggle.DataContextChanged += AccountGroupToggle_DataContextChanged;
+        ApplyAccountGroupExpansion(toggle);
+    }
 
-        var expanded = toggle.IsChecked == true;
-        content.Height = expanded ? double.NaN : 0;
-        content.Opacity = expanded ? 1 : 0;
+    private void AccountGroupToggle_DataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is ToggleButton toggle)
+            ApplyAccountGroupExpansion(toggle);
     }
 
     private void AccountGroupToggle_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not ToggleButton toggle)
+        if (sender is not ToggleButton toggle || GroupKeyOf(toggle) is not AccountGroupKey key)
             return;
 
-        var isExpanded = toggle.IsChecked == true;
-        if (toggle.Tag is AccountGroupKey { Id: int groupId })
-            _db.SetAccountGroupExpanded(groupId, isExpanded);
-
-        var content = FindGroupContent(toggle);
-        if (content == null)
-            return;
-
-        content.BeginAnimation(FrameworkElement.HeightProperty, null);
-        content.BeginAnimation(UIElement.OpacityProperty, null);
-
-        var easing = new System.Windows.Media.Animation.QuadraticEase
+        var expanded = toggle.IsChecked == true;
+        if (key.Id is int groupId)
         {
-            EasingMode = isExpanded
-                ? System.Windows.Media.Animation.EasingMode.EaseOut
-                : System.Windows.Media.Animation.EasingMode.EaseIn
-        };
+            if (expanded)
+                _collapsedAccountGroups.Remove(groupId);
+            else
+                _collapsedAccountGroups.Add(groupId);
 
-        if (isExpanded)
-        {
-            content.Height = double.NaN;
-            content.Measure(new Size(
-                Math.Max(1, content.ActualWidth),
-                double.PositiveInfinity));
-            var targetHeight = Math.Max(0, content.DesiredSize.Height);
-            content.Height = 0;
-            content.Opacity = 0;
-
-            var height = new System.Windows.Media.Animation.DoubleAnimation(
-                0,
-                targetHeight,
-                TimeSpan.FromMilliseconds(170))
-            {
-                EasingFunction = easing
-            };
-            height.Completed += (_, _) =>
-            {
-                if (toggle.IsChecked == true)
-                {
-                    content.BeginAnimation(FrameworkElement.HeightProperty, null);
-                    content.Height = double.NaN;
-                }
-            };
-
-            content.BeginAnimation(FrameworkElement.HeightProperty, height);
-            content.BeginAnimation(
-                UIElement.OpacityProperty,
-                new System.Windows.Media.Animation.DoubleAnimation(
-                    0,
-                    1,
-                    TimeSpan.FromMilliseconds(120)));
+            _db.SetAccountGroupExpanded(groupId, expanded);
         }
         else
         {
-            var currentHeight = Math.Max(0, content.ActualHeight);
-            content.Height = currentHeight;
-
-            var height = new System.Windows.Media.Animation.DoubleAnimation(
-                currentHeight,
-                0,
-                TimeSpan.FromMilliseconds(140))
-            {
-                EasingFunction = easing
-            };
-            height.Completed += (_, _) =>
-            {
-                if (toggle.IsChecked != true)
-                {
-                    content.BeginAnimation(FrameworkElement.HeightProperty, null);
-                    content.Height = 0;
-                    content.Opacity = 0;
-                }
-            };
-
-            content.BeginAnimation(FrameworkElement.HeightProperty, height);
-            content.BeginAnimation(
-                UIElement.OpacityProperty,
-                new System.Windows.Media.Animation.DoubleAnimation(
-                    content.Opacity,
-                    0,
-                    TimeSpan.FromMilliseconds(100)));
+            _ungroupedCollapsed = !expanded;
         }
+
+        if (FindGroupContent(toggle) is Border content)
+            content.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void ApplyAccountGroupExpansion(ToggleButton toggle)
+    {
+        if (GroupKeyOf(toggle) is not AccountGroupKey key)
+            return;
+
+        var expanded = key.Id is int groupId
+            ? !_collapsedAccountGroups.Contains(groupId)
+            : !_ungroupedCollapsed;
+        toggle.IsChecked = expanded;
+        if (FindGroupContent(toggle) is Border content)
+            content.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private static AccountGroupKey? GroupKeyOf(ToggleButton toggle)
+    {
+        if (toggle.DataContext is CollectionViewGroup { Name: AccountGroupKey key })
+            return key;
+
+        return toggle.Tag as AccountGroupKey;
     }
 
     private static Border? FindGroupContent(ToggleButton toggle)
@@ -1028,7 +1110,6 @@ public partial class MainWindow : FluentWindow
             _db.Accounts.Update(account);
         }
 
-        ReloadAccounts();
         StatusTextBlock.Text = enable
             ? "Priority sync on for " + selected.Count + " account(s)."
             : "Priority sync off for " + selected.Count + " account(s).";
@@ -1072,7 +1153,11 @@ public partial class MainWindow : FluentWindow
         {
             var dialog = new SettingsWindow(
                 _db,
-                status => Dispatcher.BeginInvoke(() => StatusTextBlock.Text = status),
+                status => Dispatcher.BeginInvoke(() =>
+                {
+                    StatusTextBlock.Text = status;
+                    ApplySyncLineToAccountList(status);
+                }),
                 syncRunning => Dispatcher.BeginInvoke(() => SetSyncProgressActive(syncRunning)),
                 () => Dispatcher.BeginInvoke(() =>
                 {
@@ -1104,12 +1189,16 @@ public partial class MainWindow : FluentWindow
         if (_suppressAccountSelection)
             return;
 
-        _selectedAccount = e.AddedItems
+        var nextAccount = e.AddedItems
             .OfType<AccountEntity>()
             .LastOrDefault(x => !x.IsGroupPlaceholder)
             ?? AccountsListBox.SelectedItems
                 .OfType<AccountEntity>()
                 .FirstOrDefault(x => !x.IsGroupPlaceholder);
+        if (nextAccount?.Id == _selectedAccount?.Id)
+            return;
+
+        _selectedAccount = nextAccount;
         ClearFolderSelection();
         ReloadFolders();
         ReloadMessages();
@@ -1275,7 +1364,6 @@ public partial class MainWindow : FluentWindow
         {
             account.LastError = ex.Message;
             _db.Accounts.Update(account);
-            ReloadAccounts();
             StatusTextBlock.Text = "Access token refresh failed for " + account.Email + ": " + ex.Message;
             HidePreviewNotice();
             return false;
@@ -1325,9 +1413,15 @@ public partial class MainWindow : FluentWindow
 
     private void FoldersListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        _selectedFolder = FoldersListBox.SelectedItem as FolderEntity;
+        if (_suppressFolderSelection)
+            return;
+
+        var folder = FoldersListBox.SelectedItem as FolderEntity;
+        if (folder?.Id == _selectedFolder?.Id)
+            return;
+
+        _selectedFolder = folder;
         ReloadMessages();
-        ClearPreview();
         if (_selectedAccount != null)
         {
             _ = EnsureAccessTokenCurrentAsync(_selectedAccount);
@@ -1395,8 +1489,7 @@ public partial class MainWindow : FluentWindow
                 ", threads: " + result.EffectiveThreads + "." +
                 AveragePhaseSummary(started);
 
-            ClearFolderSelection();
-            ReloadAccounts();
+            RefreshDisplayedAccountsFromDatabase();
             ReloadFolders();
             ReloadMessages();
             if (_selectedAccount != null)
@@ -1406,6 +1499,7 @@ public partial class MainWindow : FluentWindow
         catch (OperationCanceledException)
         {
             StatusTextBlock.Text = "Sync cancelled.";
+            RefreshDisplayedAccountsFromDatabase();
         }
         catch (Exception ex)
         {
@@ -1432,6 +1526,8 @@ public partial class MainWindow : FluentWindow
         if (TryHandlePriorityProgress(line))
             return;
 
+        ApplySyncLineToAccountList(line);
+
         if (!line.StartsWith("OK ", StringComparison.Ordinal))
             return;
 
@@ -1442,23 +1538,28 @@ public partial class MainWindow : FluentWindow
     private void HandleSingleAccountSyncProgress(string line)
     {
         StatusTextBlock.Text = line;
-        TryHandlePriorityProgress(line);
+        if (TryHandlePriorityProgress(line))
+            return;
+
+        ApplySyncLineToAccountList(line);
     }
 
     /// <summary>
-    /// Inbox/Bulk/Spam are already in the database after a PRIORITY line. Reload so the
-    /// operator can open those folders while the rest of the mailbox is still syncing.
+    /// Inbox/Bulk/Spam are already in the database after a PRIORITY line. Refresh the open
+    /// account so those folders can be read while the rest of its mailbox is still syncing.
+    /// The account list itself is not rebuilt: one row is updated in
+    /// <see cref="ApplySyncLineToAccountList"/>.
     /// </summary>
     private bool TryHandlePriorityProgress(string line)
     {
         if (!line.StartsWith("PRIORITY ", StringComparison.Ordinal))
             return false;
 
-        var email = line.Substring("PRIORITY ".Length).Trim();
-        ReloadAccounts();
+        ApplySyncLineToAccountList(line);
         if (_syncRunning && _syncRunTotal > 0)
             SyncCountTextBlock.Text = _syncRunSuccess + " / " + _syncRunTotal + " synced";
 
+        var email = line.Substring("PRIORITY ".Length).Trim();
         if (_selectedAccount != null &&
             email.Length > 0 &&
             string.Equals(_selectedAccount.Email, email, StringComparison.OrdinalIgnoreCase))
@@ -1468,6 +1569,90 @@ public partial class MainWindow : FluentWindow
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// Paints the one account a sync line names. Rebuilding the whole list here used to freeze
+    /// the window once per account.
+    /// </summary>
+    private void ApplySyncLineToAccountList(string line)
+    {
+        string email;
+        if (line.StartsWith("PRIORITY ", StringComparison.Ordinal))
+            email = line["PRIORITY ".Length..].Trim();
+        else if (line.StartsWith("OK ", StringComparison.Ordinal))
+            email = line["OK ".Length..].Trim();
+        else if (line.StartsWith("FAIL ", StringComparison.Ordinal))
+            email = line["FAIL ".Length..].Trim();
+        else if (line.StartsWith("Sync ", StringComparison.Ordinal))
+        {
+            var end = line.IndexOf(" [", StringComparison.Ordinal);
+            if (end <= "Sync ".Length)
+                return;
+
+            email = line["Sync ".Length..end].Trim();
+        }
+        else
+        {
+            return;
+        }
+
+        if (email.Length == 0)
+            return;
+
+        var row = FindDisplayedAccount(email);
+        if (row == null)
+            return;
+
+        var stored = _db.Accounts.FindOne(x => x.Email == row.Email);
+        if (stored == null)
+            return;
+
+        row.CopyListedSyncStateFrom(stored);
+    }
+
+    /// <summary>
+    /// One read of the account collection, then each visible row takes the stored sync fields.
+    /// Used when a run ends, including when it was cancelled and rows were left on Syncing.
+    /// </summary>
+    private void RefreshDisplayedAccountsFromDatabase()
+    {
+        var storedById = new Dictionary<int, AccountEntity>();
+        foreach (var account in _db.Accounts.FindAll())
+            storedById[account.Id] = account;
+
+        if (AccountsListBox.ItemsSource is System.Collections.IEnumerable items)
+        {
+            foreach (var item in items)
+            {
+                if (item is AccountEntity row &&
+                    !row.IsGroupPlaceholder &&
+                    storedById.TryGetValue(row.Id, out var stored))
+                {
+                    row.CopyListedSyncStateFrom(stored);
+                }
+            }
+        }
+
+        UpdateAccountCounters(storedById.Values);
+    }
+
+    private AccountEntity? FindDisplayedAccount(string email)
+    {
+        if (AccountsListBox.ItemsSource is not System.Collections.IEnumerable items)
+            return null;
+
+        foreach (var item in items)
+        {
+            if (item is AccountEntity account &&
+                !account.IsGroupPlaceholder &&
+                string.Equals(account.Email, email, StringComparison.OrdinalIgnoreCase))
+            {
+                return account;
+            }
+        }
+
+        return null;
     }
 
     private static T? FindAncestor<T>(DependencyObject? current) where T : DependencyObject
@@ -1568,10 +1753,8 @@ public partial class MainWindow : FluentWindow
                 ? "Sync finished in " + duration + attempts + ": " + account.Email
                 : "Sync failed in " + duration + attempts + ": " + account.Email;
 
-            ReloadAccounts();
             if (_selectedAccount?.Id == account.Id)
             {
-                ClearFolderSelection();
                 ReloadFolders();
                 ReloadMessages();
                 ScheduleBodySessionWarmUp();
@@ -1848,7 +2031,6 @@ public partial class MainWindow : FluentWindow
 
         ClearFolderSelection();
         ReloadMessages();
-        ClearPreview();
     }
 
     private void AddAccount_Click(object sender, RoutedEventArgs e) =>
@@ -1911,7 +2093,9 @@ public partial class MainWindow : FluentWindow
             var result = _accountExportService.SaveAll(
                 _db,
                 dialog.FileName,
-                settings.SourceFormat);
+                settings.SourceFormat,
+                settings.ExportAccessToken,
+                _accountSort);
 
             StatusTextBlock.Text =
                 "Saved " + result.AccountCount + " account(s) to " +
@@ -1967,7 +2151,9 @@ public partial class MainWindow : FluentWindow
             var result = _accountExportService.SaveLive(
                 _db,
                 dialog.FileName,
-                settings.SourceFormat);
+                settings.SourceFormat,
+                settings.ExportAccessToken,
+                _accountSort);
 
             StatusTextBlock.Text =
                 "Exported " + result.AccountCount + " synced account(s) to " +
@@ -1995,7 +2181,8 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
-        if (AccountsListBox.SelectedItem is not AccountEntity account)
+        var selected = GetSelectedAccounts();
+        if (selected.Count == 0)
         {
             System.Windows.MessageBox.Show(this,
                 "Select an account to delete.",
@@ -2005,8 +2192,11 @@ public partial class MainWindow : FluentWindow
             return;
         }
 
+        var prompt = selected.Count == 1
+            ? "Delete account " + selected[0].Email + " and the mail stored for it on this computer? The mailbox on the server is not changed."
+            : "Delete " + selected.Count + " accounts and the mail stored for them on this computer? The mailboxes on the server are not changed.";
         var confirm = System.Windows.MessageBox.Show(this,
-            "Delete account " + account.Email + " and all its mail?",
+            prompt,
             "Delete account",
             System.Windows.MessageBoxButton.YesNo,
             System.Windows.MessageBoxImage.Warning);
@@ -2014,14 +2204,18 @@ public partial class MainWindow : FluentWindow
         if (confirm != System.Windows.MessageBoxResult.Yes)
             return;
 
-        _db.DeleteAccount(account.Id);
+        foreach (var account in selected)
+            _db.DeleteAccount(account.Id);
+
         _selectedAccount = null;
         _selectedFolder = null;
         ReloadAccounts();
         ReloadFolders();
         ReloadMessages();
         ClearPreview();
-        StatusTextBlock.Text = "Deleted account: " + account.Email;
+        StatusTextBlock.Text = selected.Count == 1
+            ? "Deleted account: " + selected[0].Email
+            : "Deleted " + selected.Count + " accounts.";
     }
 
     private void AccountFilterTextBox_TextChanged(object sender, TextChangedEventArgs e)
@@ -2116,10 +2310,19 @@ public partial class MainWindow : FluentWindow
         // message must show an error in the preview pane, never take the window down.
         try
         {
+            if (_suppressMessageSelection)
+                return;
+
             StopNeighbourPrefetch();
 
             if (MessagesListView.SelectedItem is not MessageEntity message)
             {
+                // A list refresh and, with virtualization, a recycled row can report an empty
+                // selection while the open message is still in the list. Put the row back
+                // instead of closing the preview.
+                if (ReselectOpenMessage())
+                    return;
+
                 ClearPreview();
                 return;
             }
@@ -2507,6 +2710,33 @@ public partial class MainWindow : FluentWindow
         PreviewLoadArc.StrokeDashArray = new System.Windows.Media.DoubleCollection { drawn, Math.Max(0, full - drawn) };
     }
 
+    private bool ReselectOpenMessage()
+    {
+        var openId = _previewMessage?.Id;
+        if (!openId.HasValue)
+            return false;
+
+        foreach (var item in MessagesListView.Items)
+        {
+            if (item is not MessageEntity message || message.Id != openId.Value)
+                continue;
+
+            _suppressMessageSelection = true;
+            try
+            {
+                MessagesListView.SelectedItem = message;
+            }
+            finally
+            {
+                _suppressMessageSelection = false;
+            }
+
+            return true;
+        }
+
+        return false;
+    }
+
     private void ClearPreview()
     {
         _bodyFetchCancellation?.Cancel();
@@ -2663,7 +2893,18 @@ public partial class MainWindow : FluentWindow
         if (string.IsNullOrWhiteSpace(current) && proxies.Count > 0)
             current = proxies[ProxyStartIndex(account, proxies)].Display;
 
-        var dialog = new AccountNoteWindow(account.Email, account.Note, lines, current) { Owner = this };
+        var dialog = new AccountNoteWindow(
+            account.Email,
+            account.Note,
+            lines,
+            current,
+            account.FirstName,
+            account.LastName,
+            account.BirthDay,
+            account.BirthYear)
+        {
+            Owner = this
+        };
         if (dialog.ShowDialog() != true)
             return;
 
@@ -2686,7 +2927,6 @@ public partial class MainWindow : FluentWindow
         }
 
         _db.Accounts.Update(account);
-        AccountsListBox.Items.Refresh();
         StatusTextBlock.Text = "Saved " + account.Email + ".";
     }
 
@@ -2770,8 +3010,7 @@ public partial class MainWindow : FluentWindow
                 "Selected sync finished in " + FormatDuration(DateTime.UtcNow - started) +
                 ". OK: " + result.Success +
                 ", failed: " + result.Failed + ".";
-            ClearFolderSelection();
-            ReloadAccounts();
+            RefreshDisplayedAccountsFromDatabase();
             ReloadFolders();
             ReloadMessages();
             if (_selectedAccount != null)
@@ -2781,6 +3020,7 @@ public partial class MainWindow : FluentWindow
         catch (OperationCanceledException)
         {
             StatusTextBlock.Text = "Sync cancelled.";
+            RefreshDisplayedAccountsFromDatabase();
         }
         catch (Exception ex)
         {
@@ -2894,7 +3134,13 @@ public partial class MainWindow : FluentWindow
             if (dialog.ShowDialog(this) != true)
                 return;
 
-            var result = _accountExportService.SaveAccounts(selected, dialog.FileName, settings.SourceFormat);
+            var result = _accountExportService.SaveAccounts(
+                selected,
+                dialog.FileName,
+                settings.SourceFormat,
+                settings.ExportAccessToken,
+                _accountSort,
+                AccountExportService.GroupNames(_db));
             StatusTextBlock.Text =
                 "Exported " + result.AccountCount + " account(s) to " +
                 Path.GetFileName(result.FilePath) + ".";

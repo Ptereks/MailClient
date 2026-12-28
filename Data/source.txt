@@ -1,3 +1,4 @@
 # mail:password:phone:access_token:refresh_token
+# optional after the refresh token: First:Last:Day:Year  (:Matt:Hawkins:17:2000)
 # mail:password:phone:app_password
 # mail:password

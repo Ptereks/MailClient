@@ -57,11 +57,44 @@
                         <ui:Button x:Name="SyncAllAccountsButton"
                                    DockPanel.Dock="Left"
                                    Style="{StaticResource IconToolButtonLarge}"
+                                   Margin="0"
                                    ToolTip="Sync all accounts"
                                    Click="SyncAllAccounts_Click">
                             <ui:SymbolIcon Symbol="ArrowSync24"
                                            FontSize="20"
                                            Foreground="#FFFFFF" />
+                        </ui:Button>
+                        <ui:Button x:Name="SortAccountsButton"
+                                   DockPanel.Dock="Left"
+                                   Style="{StaticResource IconToolButtonLarge}"
+                                   ToolTip="Sort accounts"
+                                   Click="SortAccounts_Click">
+                            <Viewbox Width="20"
+                                     Height="20"
+                                     VerticalAlignment="Center"
+                                     HorizontalAlignment="Center">
+                                <Canvas Width="24" Height="24">
+                                    <Path Stroke="#FFFFFF"
+                                          StrokeThickness="1.9"
+                                          StrokeStartLineCap="Round"
+                                          StrokeEndLineCap="Round"
+                                          StrokeLineJoin="Round"
+                                          Data="M7.6,22.4 V2.4 M7.6,2.4 L4.5,5.7 M7.6,2.4 L10.7,5.7 M16.4,2.4 V22.4 M16.4,22.4 L13.3,19.1 M16.4,22.4 L19.5,19.1" />
+                                </Canvas>
+                            </Viewbox>
+                            <ui:Button.ContextMenu>
+                                <ContextMenu Opened="SortAccountsMenu_Opened">
+                                    <MenuItem x:Name="SortStartingMenuItem"
+                                              Header="Default"
+                                              Click="SortStarting_Click" />
+                                    <MenuItem x:Name="SortAscendingMenuItem"
+                                              Header="A-Z"
+                                              Click="SortAscending_Click" />
+                                    <MenuItem x:Name="SortDescendingMenuItem"
+                                              Header="Z-A"
+                                              Click="SortDescending_Click" />
+                                </ContextMenu>
+                            </ui:Button.ContextMenu>
                         </ui:Button>
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                             <ui:Button x:Name="AddAccountButton"
@@ -153,7 +186,10 @@
                              PreviewMouseLeftButtonDown="AccountsListBox_PreviewMouseLeftButtonDown"
                              PreviewMouseRightButtonDown="AccountsListBox_PreviewMouseRightButtonDown"
                              PreviewKeyDown="AccountsListBox_PreviewKeyDown"
-                             VirtualizingPanel.IsVirtualizing="False"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.IsVirtualizingWhenGrouping="True"
+                             VirtualizingPanel.VirtualizationMode="Standard"
+                             VirtualizingPanel.ScrollUnit="Pixel"
                              SelectionChanged="AccountsListBox_SelectionChanged"
                              MouseDoubleClick="AccountsListBox_MouseDoubleClick">
                         <ListBox.GroupStyle>
@@ -400,6 +436,7 @@
                                                 </ui:SymbolIcon.Style>
                                             </ui:SymbolIcon>
                                             <TextBlock Text="{Binding Email}"
+                                                       ToolTip="{Binding IdentityToolTip}"
                                                        VerticalAlignment="Center"
                                                        TextTrimming="CharacterEllipsis" />
                                         </DockPanel>
@@ -594,7 +631,7 @@
                                       VirtualizingPanel.ScrollUnit="Pixel"
                                       ScrollViewer.VerticalScrollBarVisibility="Auto"
                                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                                      ScrollViewer.CanContentScroll="False"
+                                      ScrollViewer.CanContentScroll="True"
                                       SizeChanged="MessagesListView_SizeChanged"
                                       MouseDoubleClick="MessagesListView_MouseDoubleClick"
                                       PreviewMouseRightButtonDown="MessagesListView_PreviewMouseRightButtonDown"

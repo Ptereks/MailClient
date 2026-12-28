@@ -1,5 +1,8 @@
 namespace ZennoVibe.MailClient.Data;
 
+using System.ComponentModel;
+using System.Runtime.CompilerServices;
+using System.Windows;
 using LiteDB;
 using ZennoVibe.MailClient.Core;
 
@@ -11,9 +14,16 @@ internal enum AccountSyncStatus
     Error
 }
 
-internal sealed class AccountEntity
+internal sealed class AccountEntity : INotifyPropertyChanged
 {
     public int Id { get; set; }
+
+    /// <summary>
+    /// Position in the import file. Older rows keep 0 until the first launch copies Id,
+    /// which is the order those rows were inserted.
+    /// </summary>
+    public int SourceOrder { get; set; }
+
     public string Email { get; set; } = "";
     /// <summary>IMAP/SMTP secret: app password when the import line carried one, otherwise the password column.</summary>
     public string Password { get; set; } = "";
@@ -26,6 +36,18 @@ internal sealed class AccountEntity
     public string MailboxPassword { get; set; } = "";
 
     public string Phone { get; set; } = "";
+
+    /// <summary>From the account line, after the refresh token. Empty when that line had no name.</summary>
+    public string FirstName { get; set; } = "";
+
+    public string LastName { get; set; } = "";
+
+    /// <summary>Day of birth, 1 through 31, with no leading zero. Empty when the line had none.</summary>
+    public string BirthDay { get; set; } = "";
+
+    /// <summary>Four-digit year of birth. Empty when the line had none.</summary>
+    public string BirthYear { get; set; } = "";
+
     public string Site { get; set; } = "yahoo";
     public string AccessToken { get; set; } = "";
     public string RefreshToken { get; set; } = "";
@@ -35,7 +57,11 @@ internal sealed class AccountEntity
     public ImportedLineKind ImportedLineKind { get; set; } = ImportedLineKind.SettingsFormat;
 
     /// <summary>Higher value is synced before the rest of the run.</summary>
-    public int SyncPriority { get; set; }
+    public int SyncPriority
+    {
+        get => _syncPriority;
+        set => Change(ref _syncPriority, value);
+    }
 
     /// <summary>True after Inbox/Bulk/Spam of this run were stored and are safe to open.</summary>
     public bool PriorityFoldersReady { get; set; }
@@ -43,16 +69,71 @@ internal sealed class AccountEntity
     public DateTime? AccessTokenExpiresAt { get; set; }
     public DateTime? AccessTokenRefreshedAt { get; set; }
     public string? ActiveProxy { get; set; }
-    public AccountSyncStatus Status { get; set; } = AccountSyncStatus.Pending;
-    public string? LastError { get; set; }
-    public DateTime? LastSyncAt { get; set; }
-    public int LastSyncAttempts { get; set; }
-    public string? LastRetryError { get; set; }
+    public AccountSyncStatus Status
+    {
+        get => _status;
+        set
+        {
+            if (Change(ref _status, value))
+                Notify(nameof(StatusToolTip));
+        }
+    }
+
+    public string? LastError
+    {
+        get => _lastError;
+        set
+        {
+            if (Change(ref _lastError, value))
+                Notify(nameof(StatusToolTip));
+        }
+    }
+
+    public DateTime? LastSyncAt
+    {
+        get => _lastSyncAt;
+        set
+        {
+            if (Change(ref _lastSyncAt, value))
+                Notify(nameof(StatusToolTip));
+        }
+    }
+
+    public int LastSyncAttempts
+    {
+        get => _lastSyncAttempts;
+        set
+        {
+            if (Change(ref _lastSyncAttempts, value))
+                Notify(nameof(StatusToolTip));
+        }
+    }
+
+    public string? LastRetryError
+    {
+        get => _lastRetryError;
+        set
+        {
+            if (Change(ref _lastRetryError, value))
+                Notify(nameof(StatusToolTip));
+        }
+    }
     public DateTime ImportedAt { get; set; } = DateTime.UtcNow;
     public int? GroupId { get; set; }
 
     /// <summary>User-written. Import and sync never overwrite it.</summary>
-    public string Note { get; set; } = "";
+    public string Note
+    {
+        get => _note;
+        set
+        {
+            if (!Change(ref _note, value))
+                return;
+
+            Notify(nameof(HasNote));
+            Notify(nameof(NoteToolTip));
+        }
+    }
 
     [BsonIgnore]
     public string NoteToolTip =>
@@ -60,6 +141,10 @@ internal sealed class AccountEntity
 
     [BsonIgnore]
     public bool HasNote => !string.IsNullOrWhiteSpace(Note);
+
+    [BsonIgnore]
+    public string? IdentityToolTip =>
+        AccountIdentityReader.Tooltip(FirstName, LastName, BirthDay, BirthYear);
 
     /// <summary>
     /// MessageLimit used by the last complete sync. Raising the setting triggers one full
@@ -74,10 +159,29 @@ internal sealed class AccountEntity
     public bool AttachmentBackfillDone { get; set; }
 
     /// <summary>Phase timings of the last sync in milliseconds; shown in the status bar.</summary>
-    public int LastTokenMs { get; set; }
-    public int LastConnectMs { get; set; }
-    public int LastFoldersMs { get; set; }
-    public int LastStoreMs { get; set; }
+    public int LastTokenMs
+    {
+        get => _lastTokenMs;
+        set => ChangeSyncTiming(ref _lastTokenMs, value);
+    }
+
+    public int LastConnectMs
+    {
+        get => _lastConnectMs;
+        set => ChangeSyncTiming(ref _lastConnectMs, value);
+    }
+
+    public int LastFoldersMs
+    {
+        get => _lastFoldersMs;
+        set => ChangeSyncTiming(ref _lastFoldersMs, value);
+    }
+
+    public int LastStoreMs
+    {
+        get => _lastStoreMs;
+        set => ChangeSyncTiming(ref _lastStoreMs, value);
+    }
 
     [BsonIgnore]
     public string PhaseSummary =>
@@ -115,6 +219,74 @@ internal sealed class AccountEntity
 
             return text == null ? "Last sync: " + phases : text + Environment.NewLine + "Last sync: " + phases;
         }
+    }
+
+    /// <summary>
+    /// Copies the fields a sync changes onto the row the list is showing. The sync works on
+    /// its own copy of the account, so the list row has to be told about the new state.
+    /// </summary>
+    public void CopyListedSyncStateFrom(AccountEntity source)
+    {
+        Status = source.Status;
+        LastError = source.LastError;
+        LastSyncAt = source.LastSyncAt;
+        LastSyncAttempts = source.LastSyncAttempts;
+        LastRetryError = source.LastRetryError;
+        LastTokenMs = source.LastTokenMs;
+        LastConnectMs = source.LastConnectMs;
+        LastFoldersMs = source.LastFoldersMs;
+        LastStoreMs = source.LastStoreMs;
+        PriorityFoldersReady = source.PriorityFoldersReady;
+        ActiveProxy = source.ActiveProxy;
+    }
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    private int _syncPriority;
+    private AccountSyncStatus _status = AccountSyncStatus.Pending;
+    private string? _lastError;
+    private DateTime? _lastSyncAt;
+    private int _lastSyncAttempts;
+    private string? _lastRetryError;
+    private string _note = "";
+    private int _lastTokenMs;
+    private int _lastConnectMs;
+    private int _lastFoldersMs;
+    private int _lastStoreMs;
+
+    private bool Change<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+    {
+        if (EqualityComparer<T>.Default.Equals(field, value))
+            return false;
+
+        field = value;
+        Notify(propertyName);
+        return true;
+    }
+
+    private void ChangeSyncTiming(ref int field, int value, [CallerMemberName] string? propertyName = null)
+    {
+        if (!Change(ref field, value, propertyName))
+            return;
+
+        Notify(nameof(StatusToolTip));
+    }
+
+    private void Notify([CallerMemberName] string? propertyName = null)
+    {
+        var handler = PropertyChanged;
+        if (handler == null)
+            return;
+
+        // Sync writes these properties on worker threads. Bindings are applied on the UI thread.
+        var dispatcher = Application.Current?.Dispatcher;
+        if (dispatcher != null && !dispatcher.CheckAccess())
+        {
+            dispatcher.BeginInvoke(() => handler(this, new PropertyChangedEventArgs(propertyName)));
+            return;
+        }
+
+        handler(this, new PropertyChangedEventArgs(propertyName));
     }
 }
 
@@ -305,9 +477,17 @@ internal sealed class AppSettingsEntity
     public bool LoadMedia { get; set; }
 
     /// <summary>
+    /// Account exports write the access token into the line. Off by default, so an account
+    /// is exported with its refresh token only.
+    /// </summary>
+    public bool ExportAccessToken { get; set; }
+
+    /// <summary>
     /// Newest messages taken from the whole mailbox during the initial history load. Already
     /// stored mail remains, and later syncs append every newly arrived message.
     /// </summary>
     public int MessageLimit { get; set; } = 200;
 
+    /// <summary>0 file order, 1 A to Z, 2 Z to A. See <see cref="AccountSortMode"/>.</summary>
+    public int AccountSort { get; set; }
 }

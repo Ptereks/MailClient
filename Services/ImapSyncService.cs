@@ -42,6 +42,9 @@ internal sealed class ImapSyncService
     /// </summary>
     private const long PreloadWholeMessageMaxBytes = 512 * 1024;
 
+    /// <summary>Pause before the last LIST attempt after the server refused the command.</summary>
+    private static readonly TimeSpan ListRetryDelay = TimeSpan.FromSeconds(1);
+
     private readonly TokenService _tokenService = new();
 
     public async Task SyncAccountAsync(
@@ -271,7 +274,7 @@ internal sealed class ImapSyncService
             var scanned = new List<ScannedFolder>();
             var collected = new List<CollectedFolder>();
             var foldersWatch = Stopwatch.StartNew();
-            await CollectFolderTreeAsync(session, root, collected, cancellationToken);
+            await CollectFolderTreeAsync(session, root, collected, cancellationToken, isRoot: true);
 
             var priority = collected
                 .Where(x => PriorityRank(x.Folder.Name) >= 0)
@@ -527,7 +530,8 @@ internal sealed class ImapSyncService
         IMailFolder folder,
         List<CollectedFolder> collected,
         CancellationToken cancellationToken,
-        bool statusPrefetched = false)
+        bool statusPrefetched = false,
+        bool isRoot = false)
     {
         // Personal namespace roots may report Exists while having no user-visible name.
         // Still recurse so Inbox and the rest of the tree are collected underneath.
@@ -568,9 +572,14 @@ internal sealed class ImapSyncService
             {
                 throw;
             }
-            catch
+            catch (Exception listError)
             {
-                return;
+                var retried = await RetryListAsync(session, folder, listError, isRoot, cancellationToken);
+                if (retried == null)
+                    return;
+
+                subfolders = retried;
+                subfoldersHaveStatus = false;
             }
         }
 
@@ -583,6 +592,57 @@ internal sealed class ImapSyncService
                 cancellationToken,
                 subfoldersHaveStatus);
         }
+    }
+
+    /// <summary>
+    /// LIST has failed twice in a row. Yahoo answers it with "NO ... Server error" now and then
+    /// and accepts the same command a moment later, so a refused LIST gets one more try after
+    /// a pause. If the top-level list still cannot be read there is nothing to sync, and that
+    /// has to be an error: swallowing it used to finish the run as a success, leaving the
+    /// account green with no folders at all. Returns null when a subtree is skipped.
+    /// </summary>
+    private static async Task<IList<IMailFolder>?> RetryListAsync(
+        ImapSyncSession session,
+        IMailFolder folder,
+        Exception listError,
+        bool isRoot,
+        CancellationToken cancellationToken)
+    {
+        var email = session.Account.Email;
+        var target = isRoot ? "the top level" : "'" + folder.FullName + "'";
+
+        // Only a refusal leaves the connection usable; a dropped socket cannot be asked again.
+        if (listError is ImapCommandException)
+        {
+            AppLog.Warning(
+                "imap.folder",
+                "LIST of " + target + " was refused for " + email + ", one more try in " +
+                ListRetryDelay.TotalSeconds + "s. Server said: " + listError.Message);
+            await Task.Delay(ListRetryDelay, cancellationToken);
+
+            try
+            {
+                return await folder.GetSubfoldersAsync(false, cancellationToken);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                listError = ex;
+            }
+        }
+
+        if (isRoot)
+        {
+            throw new InvalidOperationException(
+                "The server did not return the folder list: " + listError.Message,
+                listError);
+        }
+
+        AppLog.Warning("imap.folder", "Subfolders of " + target + " were skipped for " + email, listError);
+        return null;
     }
 
     private static async Task SyncFolderAsync(

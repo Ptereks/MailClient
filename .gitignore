@@ -8,6 +8,9 @@ obj/
 # Local publish folder; releases are built by GitHub Actions
 dist-alpha/
 
+# Local restore points (source and build archives)
+backup/
+
 # Runtime state the program writes next to the exe
 data/DB/
 data/attachments/

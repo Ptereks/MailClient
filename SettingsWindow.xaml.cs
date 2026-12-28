@@ -69,8 +69,20 @@ public partial class SettingsWindow : FluentWindow
             return;
 
         _closeNotified = true;
-        if (_dataChanged)
-            _onDataChanged?.Invoke();
+        NotifyDataChangedNow();
+    }
+
+    /// <summary>
+    /// Pushes imported or synced rows to the main window right away, so the accounts list
+    /// re-applies its active email filter without waiting for this dialog to be closed.
+    /// </summary>
+    private void NotifyDataChangedNow()
+    {
+        if (!_dataChanged)
+            return;
+
+        _dataChanged = false;
+        _onDataChanged?.Invoke();
     }
 
     /// <summary>
@@ -98,6 +110,7 @@ public partial class SettingsWindow : FluentWindow
         MessageLimitTextBox.Text = settings.MessageLimit.ToString();
         ComposeCheckBox.IsChecked = settings.ComposeVisible;
         LoadMediaCheckBox.IsChecked = settings.LoadMedia;
+        ExportAccessTokenCheckBox.IsChecked = settings.ExportAccessToken;
         LoadFormatTags(settings.SourceFormat, settings.ExtraFormatTags);
     }
 
@@ -174,6 +187,7 @@ public partial class SettingsWindow : FluentWindow
         settings.MessageLimit = ParseMessageLimit();
         settings.ComposeVisible = ComposeCheckBox.IsChecked == true;
         settings.LoadMedia = LoadMediaCheckBox.IsChecked == true;
+        settings.ExportAccessToken = ExportAccessTokenCheckBox.IsChecked == true;
         _db.SaveSettings(settings);
     }
 
@@ -477,6 +491,7 @@ public partial class SettingsWindow : FluentWindow
             var accountPath = AppPaths.ResolveAccountFilePath(settings.SourceFile);
             var result = _importService.ImportFromFile(_db, accountPath, settings.SourceFormat);
             _dataChanged = true;
+            NotifyDataChangedNow();
             ActionStatusTextBlock.Text =
                 $"Import done. New: {result.Imported}, updated: {result.Updated}, failed: {result.Failed}." +
                 $" XOAUTH2: {result.XoauthCount}, app password: {result.AppPasswordCount}.";
@@ -487,8 +502,9 @@ public partial class SettingsWindow : FluentWindow
             AppLog.Error("import", "Import failed.", ex);
 
             // Part of the file may already be in the database, so the account list still
-            // has to be refreshed when the window closes.
+            // has to be refreshed even when the import fails midway.
             _dataChanged = true;
+            NotifyDataChangedNow();
 
             System.Windows.MessageBox.Show(this, ex.Message, "Import failed", System.Windows.MessageBoxButton.OK, MessageBoxImage.Error);
         }
@@ -520,8 +536,6 @@ public partial class SettingsWindow : FluentWindow
             {
                 ActionStatusTextBlock.Text = line;
                 _statusReporter?.Invoke(line);
-                if (line.StartsWith("PRIORITY ", StringComparison.Ordinal))
-                    _onDataChanged?.Invoke();
             });
 
             var result = await Task.Run(
@@ -635,6 +649,7 @@ public partial class SettingsWindow : FluentWindow
         MessageLimitTextBox.IsEnabled = !running;
         ComposeCheckBox.IsEnabled = !running;
         LoadMediaCheckBox.IsEnabled = !running;
+        ExportAccessTokenCheckBox.IsEnabled = !running;
     }
 
     private void Save_Click(object sender, RoutedEventArgs e)

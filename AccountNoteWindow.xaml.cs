@@ -1,5 +1,6 @@
 using System.Windows;
 using Wpf.Ui.Controls;
+using ZennoVibe.MailClient.Core;
 
 namespace ZennoVibe.MailClient;
 
@@ -8,12 +9,21 @@ internal partial class AccountNoteWindow : FluentWindow
     private readonly string _email;
     private bool _closing;
 
-    public AccountNoteWindow(string email, string note, IReadOnlyList<string> proxies, string? selectedProxy)
+    public AccountNoteWindow(
+        string email,
+        string note,
+        IReadOnlyList<string> proxies,
+        string? selectedProxy,
+        string firstName,
+        string lastName,
+        string birthDay,
+        string birthYear)
     {
         InitializeComponent();
         _email = email ?? "";
         EmailTextBlock.Text = _email;
         NoteTextBox.Text = note ?? "";
+        ShowIdentity(firstName, lastName, birthDay, birthYear);
 
         foreach (var proxy in proxies)
             ProxyComboBox.Items.Add(proxy);
@@ -33,6 +43,19 @@ internal partial class AccountNoteWindow : FluentWindow
         UpdateNotePlaceholder();
         UpdateProxyPlaceholder();
         Closing += OnClosing;
+    }
+
+    private void ShowIdentity(string firstName, string lastName, string birthDay, string birthYear)
+    {
+        var name = AccountIdentityReader.NameLine(firstName ?? "", lastName ?? "");
+        var birth = AccountIdentityReader.BirthLine(birthDay ?? "", birthYear ?? "");
+        IdentityNameTextBlock.Text = name;
+        IdentityBirthTextBlock.Text = birth;
+        IdentityNameTextBlock.Visibility = name.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        IdentityBirthTextBlock.Visibility = birth.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        IdentityPanel.Visibility = name.Length == 0 && birth.Length == 0
+            ? Visibility.Collapsed
+            : Visibility.Visible;
     }
 
     private void OnClosing(object? sender, System.ComponentModel.CancelEventArgs e)

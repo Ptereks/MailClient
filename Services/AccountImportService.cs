@@ -22,8 +22,14 @@ internal sealed class AccountImportService
         // duplicate lines inside the file itself.
         var pending = new Dictionary<string, AccountEntity>(StringComparer.OrdinalIgnoreCase);
         var existingByEmail = new Dictionary<string, AccountEntity>(StringComparer.OrdinalIgnoreCase);
+        var nextSourceOrder = 0;
         foreach (var account in db.Accounts.FindAll())
+        {
             existingByEmail.TryAdd(account.Email, account);
+            var order = account.SourceOrder > 0 ? account.SourceOrder : account.Id;
+            if (order > nextSourceOrder)
+                nextSourceOrder = order;
+        }
 
         foreach (var line in File.ReadLines(sourcePath))
         {
@@ -53,6 +59,10 @@ internal sealed class AccountImportService
                     errors.Add(ex.Message);
             }
         }
+
+        var sourceOrder = nextSourceOrder;
+        foreach (var account in pending.Values)
+            account.SourceOrder = ++sourceOrder;
 
         var imported = InsertPending(db, pending, errors, ref failed);
 
@@ -155,6 +165,10 @@ internal sealed class AccountImportService
             Password = record.Password,
             MailboxPassword = record.MailboxPassword,
             Phone = record.Phone,
+            FirstName = record.FirstName,
+            LastName = record.LastName,
+            BirthDay = record.BirthDay,
+            BirthYear = record.BirthYear,
             AccessToken = record.AccessToken,
             RefreshToken = record.RefreshToken,
             AccessTokenExpiresAt = null,
@@ -179,6 +193,14 @@ internal sealed class AccountImportService
 
         if (record.AccessToken.Length > 0)
             account.AccessToken = record.AccessToken;
+
+        if (record.HasIdentity)
+        {
+            account.FirstName = record.FirstName;
+            account.LastName = record.LastName;
+            account.BirthDay = record.BirthDay;
+            account.BirthYear = record.BirthYear;
+        }
 
         account.AccessTokenExpiresAt = null;
         account.AccessTokenRefreshedAt = null;

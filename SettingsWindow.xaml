@@ -94,6 +94,12 @@
                                           VerticalAlignment="Center"
                                           Margin="16,0,0,0"
                                           ToolTip="Download remote images, fonts, video and stylesheets in the message window. Every request goes through your proxy — the real IP is never used. Tracking pixels in mail will also fire. Off by default." />
+                                <CheckBox x:Name="ExportAccessTokenCheckBox"
+                                          Content="Export access token"
+                                          Foreground="{StaticResource CarbonText}"
+                                          VerticalAlignment="Center"
+                                          Margin="16,0,0,0"
+                                          ToolTip="Account exports include the access token. Off: lines keep the refresh token only." />
                         </WrapPanel>
                         <TextBlock Foreground="{StaticResource CarbonSubtle}"
                                    FontSize="11"

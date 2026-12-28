@@ -56,6 +56,14 @@ internal sealed class MailDatabase : IDisposable
             account.Status = AccountSyncStatus.Pending;
             Accounts.Update(account);
         }
+
+        // A missing SourceOrder deserializes as 0. Those rows were inserted in file order,
+        // and LiteDB Id follows that insertion.
+        foreach (var account in Accounts.Find(x => x.SourceOrder == 0).ToList())
+        {
+            account.SourceOrder = account.Id;
+            Accounts.Update(account);
+        }
     }
 
     public ILiteCollection<AccountEntity> Accounts { get; }

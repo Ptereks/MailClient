@@ -5,6 +5,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
 
              xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:local="clr-namespace:ZennoVibe.MailClient"
 
              ShutdownMode="OnMainWindowClose">
 
@@ -25,6 +26,213 @@
                 <ResourceDictionary Source="Themes/MatrixAccents.xaml" />
 
             </ResourceDictionary.MergedDictionaries>
+
+            <!-- Stock track ignores Thumb.MinHeight. LongThumbTrack draws the same thumb three times longer. Thickness stays 14. -->
+            <ControlTemplate x:Key="MailVerticalScrollBar" TargetType="{x:Type ScrollBar}">
+                <Grid HorizontalAlignment="Center">
+                    <Grid.RowDefinitions>
+                        <RowDefinition MaxHeight="14" />
+                        <RowDefinition Height="0.00001*" />
+                        <RowDefinition MaxHeight="14" />
+                    </Grid.RowDefinitions>
+                    <Border x:Name="PART_Border"
+                            Grid.RowSpan="3"
+                            Width="14"
+                            HorizontalAlignment="Center"
+                            Background="{DynamicResource ScrollBarTrackFillPointerOver}"
+                            CornerRadius="7"
+                            Opacity="0" />
+                    <RepeatButton x:Name="PART_ButtonScrollUp"
+                                  Grid.Row="0"
+                                  HorizontalContentAlignment="Left"
+                                  Command="ScrollBar.LineUpCommand"
+                                  Content="{x:Static ui:SymbolRegular.CaretUp24}"
+                                  Opacity="0"
+                                  Style="{StaticResource UiScrollBarLineButton}" />
+                    <local:LongThumbTrack x:Name="PART_Track"
+                                          Grid.Row="1"
+                                          Width="14"
+                                          IsDirectionReversed="True">
+                        <local:LongThumbTrack.DecreaseRepeatButton>
+                            <RepeatButton Command="ScrollBar.PageUpCommand"
+                                          Style="{StaticResource UiScrollBarPageButton}" />
+                        </local:LongThumbTrack.DecreaseRepeatButton>
+                        <local:LongThumbTrack.Thumb>
+                            <Thumb Style="{StaticResource UiScrollBarThumb}" />
+                        </local:LongThumbTrack.Thumb>
+                        <local:LongThumbTrack.IncreaseRepeatButton>
+                            <RepeatButton Command="ScrollBar.PageDownCommand"
+                                          Style="{StaticResource UiScrollBarPageButton}" />
+                        </local:LongThumbTrack.IncreaseRepeatButton>
+                    </local:LongThumbTrack>
+                    <RepeatButton x:Name="PART_ButtonScrollDown"
+                                  Grid.Row="2"
+                                  HorizontalContentAlignment="Left"
+                                  Command="ScrollBar.LineDownCommand"
+                                  Content="{x:Static ui:SymbolRegular.CaretDown24}"
+                                  Opacity="0"
+                                  Style="{StaticResource UiScrollBarLineButton}" />
+                </Grid>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Trigger.EnterActions>
+                            <BeginStoryboard>
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetName="PART_Border"
+                                                     Storyboard.TargetProperty="Opacity"
+                                                     From="0"
+                                                     To="1"
+                                                     Duration="{StaticResource ScrollAnimationDuration}" />
+                                    <DoubleAnimation Storyboard.TargetName="PART_ButtonScrollUp"
+                                                     Storyboard.TargetProperty="Opacity"
+                                                     From="0"
+                                                     To="1"
+                                                     Duration="{StaticResource ScrollAnimationDuration}" />
+                                    <DoubleAnimation Storyboard.TargetName="PART_ButtonScrollDown"
+                                                     Storyboard.TargetProperty="Opacity"
+                                                     From="0"
+                                                     To="1"
+                                                     Duration="{StaticResource ScrollAnimationDuration}" />
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </Trigger.EnterActions>
+                        <Trigger.ExitActions>
+                            <BeginStoryboard>
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetName="PART_Border"
+                                                     Storyboard.TargetProperty="Opacity"
+                                                     From="1"
+                                                     To="0"
+                                                     Duration="{StaticResource ScrollAnimationDuration}" />
+                                    <DoubleAnimation Storyboard.TargetName="PART_ButtonScrollUp"
+                                                     Storyboard.TargetProperty="Opacity"
+                                                     From="1"
+                                                     To="0"
+                                                     Duration="{StaticResource ScrollAnimationDuration}" />
+                                    <DoubleAnimation Storyboard.TargetName="PART_ButtonScrollDown"
+                                                     Storyboard.TargetProperty="Opacity"
+                                                     From="1"
+                                                     To="0"
+                                                     Duration="{StaticResource ScrollAnimationDuration}" />
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </Trigger.ExitActions>
+                    </Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
+
+            <ControlTemplate x:Key="MailHorizontalScrollBar" TargetType="{x:Type ScrollBar}">
+                <Grid VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition MaxWidth="18" />
+                        <ColumnDefinition Width="0.00001*" />
+                        <ColumnDefinition MaxWidth="18" />
+                    </Grid.ColumnDefinitions>
+                    <Border x:Name="PART_Border"
+                            Grid.ColumnSpan="3"
+                            Height="14"
+                            VerticalAlignment="Center"
+                            Background="{DynamicResource ScrollBarButtonBackground}"
+                            CornerRadius="7"
+                            Opacity="0" />
+                    <RepeatButton x:Name="PART_ButtonScrollLeft"
+                                  Grid.Column="0"
+                                  VerticalAlignment="Center"
+                                  Command="ScrollBar.LineLeftCommand"
+                                  Content="{x:Static ui:SymbolRegular.CaretLeft24}"
+                                  Opacity="0"
+                                  Style="{StaticResource UiScrollBarLineButton}" />
+                    <local:LongThumbTrack x:Name="PART_Track"
+                                          Grid.Column="1"
+                                          Height="14"
+                                          VerticalAlignment="Center"
+                                          IsDirectionReversed="False">
+                        <local:LongThumbTrack.DecreaseRepeatButton>
+                            <RepeatButton Command="ScrollBar.PageLeftCommand"
+                                          Style="{StaticResource UiScrollBarPageButton}" />
+                        </local:LongThumbTrack.DecreaseRepeatButton>
+                        <local:LongThumbTrack.Thumb>
+                            <Thumb Style="{StaticResource UiScrollBarThumb}" />
+                        </local:LongThumbTrack.Thumb>
+                        <local:LongThumbTrack.IncreaseRepeatButton>
+                            <RepeatButton Command="ScrollBar.PageRightCommand"
+                                          Style="{StaticResource UiScrollBarPageButton}" />
+                        </local:LongThumbTrack.IncreaseRepeatButton>
+                    </local:LongThumbTrack>
+                    <RepeatButton x:Name="PART_ButtonScrollRight"
+                                  Grid.Column="2"
+                                  VerticalAlignment="Center"
+                                  Command="ScrollBar.LineRightCommand"
+                                  Content="{x:Static ui:SymbolRegular.CaretRight24}"
+                                  Opacity="0"
+                                  Style="{StaticResource UiScrollBarLineButton}" />
+                </Grid>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="FlowDirection" Value="RightToLeft">
+                        <Setter TargetName="PART_ButtonScrollLeft" Property="Content" Value="{x:Static ui:SymbolRegular.CaretRight24}" />
+                        <Setter TargetName="PART_ButtonScrollRight" Property="Content" Value="{x:Static ui:SymbolRegular.CaretLeft24}" />
+                    </Trigger>
+                    <Trigger Property="IsMouseOver" Value="True">
+                        <Trigger.EnterActions>
+                            <BeginStoryboard>
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetName="PART_Border"
+                                                     Storyboard.TargetProperty="Opacity"
+                                                     From="0"
+                                                     To="1"
+                                                     Duration="{StaticResource ScrollAnimationDuration}" />
+                                    <DoubleAnimation Storyboard.TargetName="PART_ButtonScrollLeft"
+                                                     Storyboard.TargetProperty="Opacity"
+                                                     From="0"
+                                                     To="1"
+                                                     Duration="{StaticResource ScrollAnimationDuration}" />
+                                    <DoubleAnimation Storyboard.TargetName="PART_ButtonScrollRight"
+                                                     Storyboard.TargetProperty="Opacity"
+                                                     From="0"
+                                                     To="1"
+                                                     Duration="{StaticResource ScrollAnimationDuration}" />
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </Trigger.EnterActions>
+                        <Trigger.ExitActions>
+                            <BeginStoryboard>
+                                <Storyboard>
+                                    <DoubleAnimation Storyboard.TargetName="PART_Border"
+                                                     Storyboard.TargetProperty="Opacity"
+                                                     From="1"
+                                                     To="0"
+                                                     Duration="{StaticResource ScrollAnimationDuration}" />
+                                    <DoubleAnimation Storyboard.TargetName="PART_ButtonScrollLeft"
+                                                     Storyboard.TargetProperty="Opacity"
+                                                     From="1"
+                                                     To="0"
+                                                     Duration="{StaticResource ScrollAnimationDuration}" />
+                                    <DoubleAnimation Storyboard.TargetName="PART_ButtonScrollRight"
+                                                     Storyboard.TargetProperty="Opacity"
+                                                     From="1"
+                                                     To="0"
+                                                     Duration="{StaticResource ScrollAnimationDuration}" />
+                                </Storyboard>
+                            </BeginStoryboard>
+                        </Trigger.ExitActions>
+                    </Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
+
+            <Style x:Key="MailScrollBar" TargetType="{x:Type ScrollBar}" BasedOn="{StaticResource UiScrollBar}">
+                <Style.Triggers>
+                    <Trigger Property="Orientation" Value="Horizontal">
+                        <Setter Property="Height" Value="14" />
+                        <Setter Property="Template" Value="{StaticResource MailHorizontalScrollBar}" />
+                    </Trigger>
+                    <Trigger Property="Orientation" Value="Vertical">
+                        <Setter Property="Width" Value="14" />
+                        <Setter Property="Template" Value="{StaticResource MailVerticalScrollBar}" />
+                    </Trigger>
+                </Style.Triggers>
+            </Style>
+
+            <Style BasedOn="{StaticResource MailScrollBar}" TargetType="{x:Type ScrollBar}" />
 
         </ResourceDictionary>
 

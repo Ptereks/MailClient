@@ -19,6 +19,14 @@ internal sealed class MailRecord
     public string Phone { get; private set; } = "";
     public string AccessToken { get; private set; } = "";
     public string RefreshToken { get; private set; } = "";
+    public string FirstName { get; private set; } = "";
+    public string LastName { get; private set; } = "";
+    public string BirthDay { get; private set; } = "";
+    public string BirthYear { get; private set; } = "";
+
+    /// <summary>True when this line carried a name or a birth day after the refresh token.</summary>
+    public bool HasIdentity { get; private set; }
+
     public ImportedLineKind LineKind { get; private set; } = ImportedLineKind.SettingsFormat;
 
     public static MailRecord Parse(string line, string format, char delimiter)
@@ -32,6 +40,7 @@ internal sealed class MailRecord
             throw new FormatException("Account format is empty.");
 
         var parts = SplitDelimitedLine(line, delimiter);
+        AccountIdentityReader.TryTake(parts, out var identity, out parts);
         var lastPart = parts.Count > 0 ? parts[^1].Trim() : "";
         // mail:password:phone:<16-letter app password> is one column shorter than the OAuth format.
         var trailingAppPassword = OAuthTokenClassifier.IsAppPassword(lastPart);
@@ -52,7 +61,14 @@ internal sealed class MailRecord
             }
         }
 
-        var record = new MailRecord();
+        var record = new MailRecord
+        {
+            FirstName = identity.FirstName,
+            LastName = identity.LastName,
+            BirthDay = identity.BirthDay,
+            BirthYear = identity.BirthYear,
+            HasIdentity = identity.HasAny
+        };
         var accessFromColumns = "";
         var refreshFromColumns = "";
 
@@ -220,5 +236,54 @@ internal sealed class MailRecord
         }
 
         return string.Join(delimiter, parts);
+    }
+
+    /// <summary>
+    /// Writes a stored name and birth day back immediately after the refresh token.
+    /// Lines with no refresh token, and accounts with no identity, are returned unchanged.
+    /// </summary>
+    public static string AppendIdentity(string line, AccountEntity account, char delimiter)
+    {
+        var slots = AccountIdentityReader.ExportSlots(
+            account.FirstName,
+            account.LastName,
+            account.BirthDay,
+            account.BirthYear);
+        if (slots == null)
+            return line;
+
+        var parts = SplitDelimitedLine(line, delimiter);
+        var refreshAt = -1;
+        for (var i = 0; i < parts.Count; i++)
+        {
+            if (OAuthTokenClassifier.IsRefreshToken(parts[i].Trim()))
+                refreshAt = i;
+        }
+
+        if (refreshAt < 0)
+            return line;
+
+        var merged = new List<string>(parts.Count + slots.Count);
+        for (var i = 0; i <= refreshAt; i++)
+            merged.Add(parts[i]);
+
+        merged.AddRange(slots);
+        for (var i = refreshAt + 1; i < parts.Count; i++)
+            merged.Add(parts[i]);
+
+        return string.Join(delimiter, merged.Select(value => Escape(value, delimiter)));
+    }
+
+    private static string Escape(string value, char delimiter)
+    {
+        if (!value.Contains(delimiter) &&
+            !value.Contains('"') &&
+            !value.Contains('\r') &&
+            !value.Contains('\n'))
+        {
+            return value;
+        }
+
+        return '"' + value.Replace("\"", "\"\"") + '"';
     }
 }

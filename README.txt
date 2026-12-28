@@ -1,4 +1,4 @@
-# Yahoo & AOL Mail Client 1.11.17
+# Yahoo & AOL Mail Client 1.11.32
 
 Reads Yahoo and AOL mailboxes over IMAP and sends through their SMTP. Every connection goes through a proxy; without one the program refuses to connect. Windows 10 or 11, 64-bit.
 
@@ -13,7 +13,7 @@ Install the **.NET 8 Desktop Runtime**, x64 (`winget install Microsoft.DotNet.De
 mail:password:phone:access_token:refresh_token
 ```
 
-The last column is the refresh token (OAuth sign-in) or, if the account uses one, an app password; the program tells them apart. With neither, the account signs in with the password column. A plain `mail:password` line works too.
+The refresh token (OAuth sign-in) or, if the account uses one, an app password, is the last column; the program tells them apart. With neither, the account signs in with the password column. A plain `mail:password` line works too. After the refresh token a line may add a first name, a last name, a birth day and a birth year, for example `:Matt:Hawkins:17:2000`. Any of them can be left out. They show in the account Profile, and on hover over the address.
 
 `data\proxy.txt` — one proxy per line:
 
@@ -33,7 +33,7 @@ Both paths can be changed in **Settings → Files**.
 
 The program is bound to one computer. The first start shows an activation window with a **Machine ID**. Send that ID to the owner, paste the **activation code** you get back and press **Activate**; later starts open straight away.
 
-A code fits only that machine. A copy on another computer, a reinstalled Windows or a major hardware change needs a new code from the owner. To reset activation, delete `data\mailclient.activation`.
+A code fits only that machine. A copy on another computer, a reinstalled Windows or a major hardware change needs a new code from the owner. The code is stored in the registry for this Windows user, so replacing the program folder does not remove it. To reset activation, delete the Activation value under HKEY_CURRENT_USER\Software\ZennoVibe\MailClient.
 
 ## First run
 
@@ -41,11 +41,13 @@ A code fits only that machine. A copy on another computer, a reinstalled Windows
 
 ## Main window
 
-**Title bar:** sync all, import accounts, delete the selected account, export accounts (all, or only synced ones), Settings.
+**Title bar:** sync all, sort accounts (Default, A-Z, Z-A), import accounts, delete the selected accounts, save accounts (white disk: every account; green disk: synced only), Settings.
 
-**Accounts.** The sync icon updates one account. Green border: last sync succeeded; red: it failed (hover for the error). **P** marks priority accounts. Ctrl/Shift-click and Ctrl+A select several; the search box filters by email. Double-click an account for its **Profile**: a note and the proxy it uses.
+**Accounts.** The sync icon updates one account. Green border: last sync succeeded; red: it failed (hover for the error). **P** marks priority accounts. Ctrl/Shift-click and Ctrl+A select several; the search box filters by email. Double-click an account for its **Profile**: a note, the proxy it uses, and the name and birth day when the account line had them.
 
-Right-click: **Copy email address**, **Sync selected**, **Priority sync**, **Change proxy...**, **Export selected...**, **Create group from selected...**, **Add selected to group**, **Delete account**.
+**Sort.** The arrows beside Sync all: **Default** (order from the import file), **A-Z**, **Z-A**. Groups stay in name order; accounts inside a group follow the choice. The white disk, the green disk and **Export selected** write that same order.
+
+Right-click: **Copy email address**, **Sync selected**, **Priority sync**, **Change proxy...**, **Export selected...**, **Create group from selected...**, **Add selected to group**, **Delete account**. Deleting removes the accounts and their downloaded mail from this computer. Mail on the server stays.
 
 **Groups.** **New group**, **Move selected** (to a group or back to Ungrouped), **Delete group** (keep or delete its accounts).
 
@@ -101,9 +103,9 @@ Closing the program while a message is sending asks to wait, cancel or stay open
 
 **Actions:** Import accounts, Sync all, Cancel sync, About, Documentation (this file), Export database.
 
-**Threads**, **Messages**: see Sync. **Compose**: shows the new-message pane. **Load media**: loads images and styles through the account proxy; off keeps the real IP hidden from mail content.
+**Threads**, **Messages**: see Sync. **Compose**: shows the new-message pane. **Load media**: loads images and styles through the account proxy; off keeps the real IP hidden from mail content. **Export access token** is off: the white disk, the green disk and **Export selected** leave the access token out, and that column is not written. Turn it on to include the column.
 
-**Files:** account file and proxy file paths. **Account format:** drag tags into the **Format box** to set the column order; **Additional tags** add optional columns. The same format is used for import and export.
+**Files:** account file and proxy file paths. **Account format:** drag tags into the **Format box** to set the column order; **Additional tags** add optional columns. Import uses this order. Export uses it too, without the access token column unless **Export access token** is on.
 
 **Export database** writes an unencrypted copy of the whole database (accounts, tokens, mail). Drop that `.db` over `data\DB\mailclient.db` and the next start encrypts it again.
 
@@ -113,6 +115,6 @@ Settings are saved with **Save**.
 
 Everything is in `data\`. The log is `data\mailclient.log`; the previous run is kept as `mailclient.log.previous-run`. Send both with any bug report. Passwords and tokens are never written to it.
 
-`data\DB\mailclient.db` is encrypted and bound to this Windows user: a copied `data\` folder will not open elsewhere, so move mail with **Export database**. `data\mailclient.activation` holds the activation code; it is useless on another computer.
+`data\DB\mailclient.db` is encrypted and bound to this Windows user: a copied `data\` folder will not open elsewhere, so move mail with **Export database**. The activation code lives in the registry (HKEY_CURRENT_USER\Software\ZennoVibe\MailClient). An older build may also have left `data\mailclient.activation`; the program copies a valid code from there into the registry. The code is useless on another computer.
 
 Every connection — IMAP, SMTP, token refresh, media, links — goes through the account's proxy. Without a proxy nothing connects.

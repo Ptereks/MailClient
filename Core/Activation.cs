@@ -34,6 +34,10 @@ internal static class Activation
 
     private const string ActivationFileName = "mailclient.activation";
 
+    // Survives replacing or deleting the program folder. HKCU needs no administrator rights.
+    private const string RegistrySubKey = @"Software\ZennoVibe\MailClient";
+    private const string RegistryValueName = "Activation";
+
     private static string ActivationPath => Path.Combine(AppPaths.DataDirectory, ActivationFileName);
 
     private static string? _machineIdCache;
@@ -63,11 +67,7 @@ internal static class Activation
     {
         try
         {
-            if (!File.Exists(ActivationPath))
-                return false;
-
-            var code = File.ReadAllText(ActivationPath);
-            return Verify(code) == ActivationStatus.Ok;
+            return ReadStoredCode() != null;
         }
         catch
         {
@@ -102,17 +102,71 @@ internal static class Activation
         if (status != ActivationStatus.Ok)
             return status;
 
+        var stored = code.Trim();
+        TryWriteRegistry(stored);
         try
         {
             Directory.CreateDirectory(AppPaths.DataDirectory);
-            File.WriteAllText(ActivationPath, code.Trim());
+            File.WriteAllText(ActivationPath, stored);
         }
         catch
         {
-            // The code is valid; a failed write only means the next start asks again.
+            // The registry copy is what survives a replaced folder. A failed file write
+            // only matters when the registry write failed too, and then the next start asks again.
         }
 
         return ActivationStatus.Ok;
+    }
+
+    /// <summary>
+    /// Registry first. A code left in <c>data\mailclient.activation</c> from an older build is
+    /// copied into the registry so replacing the program folder does not ask again.
+    /// </summary>
+    private static string? ReadStoredCode()
+    {
+        var fromRegistry = ReadRegistry();
+        if (IsValid(fromRegistry))
+            return fromRegistry;
+
+        if (!File.Exists(ActivationPath))
+            return null;
+
+        var fromFile = File.ReadAllText(ActivationPath);
+        if (!IsValid(fromFile))
+            return null;
+
+        TryWriteRegistry(fromFile.Trim());
+        return fromFile;
+    }
+
+    private static bool IsValid(string? code) =>
+        !string.IsNullOrWhiteSpace(code) && Verify(code!) == ActivationStatus.Ok;
+
+    private static string? ReadRegistry()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(RegistrySubKey, writable: false);
+            return key?.GetValue(RegistryValueName) as string;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool TryWriteRegistry(string code)
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.CreateSubKey(RegistrySubKey, writable: true);
+            key?.SetValue(RegistryValueName, code, RegistryValueKind.String);
+            return key != null;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static string? ReadMachineGuid()
